@@ -34,7 +34,7 @@ type Result = {
   name: string; why: string; fits: string; url: string;
   signals: [number, number, number, number];
   trialDays: number | null; freeTier: boolean; studentPlan?: string;
-  relevance: number; source: "library" | "web";
+  relevance: number; source: "library" | "web"; paid: boolean;
 };
 
 function weightsFor(purpose: Purpose, custom: SortKey[]): Record<SortKey, number> {
@@ -93,6 +93,11 @@ function inferPurpose(query: string): Purpose {
   return "learn";
 }
 
+function hasPaidPlan(price?: string): boolean {
+  if (!price || /^\s*(免费|free\b)/i.test(price)) return false;
+  return /(?:[$€£]\s*[1-9]|\b[1-9][\d,.]*\s*(?:USD|EUR|GBP)\b)/i.test(price);
+}
+
 function signalLabel(v: number): string {
   return v >= 88 ? "Very strong" : v >= 75 ? "Strong" : v >= 60 ? "Solid" : "Emerging";
 }
@@ -136,6 +141,7 @@ export default function Home() {
       signals: t.signals, trialDays: t.trialDays > 0 ? t.trialDays : null,
       freeTier: t.trialDays === 0, studentPlan: t.studentPlanEn,
       relevance: localRelevance(t, text), source: "library" as const,
+      paid: t.trialDays > 0 || hasPaidPlan(t.priceAfterUSD),
     })).filter((r) => r.relevance >= 30);
     setResults(local);
     try {
@@ -158,6 +164,7 @@ export default function Home() {
             name: p.name, why: p.whyEn, fits: "Learners exploring this topic",
             url: p.url, signals: [65, 65, 75, 65], trialDays: p.trialDays,
             freeTier: !!p.freeTier, relevance: p.relevance, source: "web",
+            paid: (p.trialDays ?? 0) > 0 || hasPaidPlan(p.priceAfter),
           });
         }
         setResults(merged);
@@ -292,30 +299,35 @@ export default function Home() {
 
           <div className="mt-12 grid gap-4">
             {ranked.slice(0, visible).map((r, i) => (
-              <article key={r.name} className={i === 0 ? "rounded-[2rem] bg-pine p-8 text-white shadow-lg sm:p-10" : "rounded-3xl border border-line bg-white/70 p-6"}>
+              <article key={r.name} className={i === 0 ? "rounded-[2rem] border border-line border-l-8 border-l-pine bg-[#fffdf8] p-8 shadow-lg sm:p-10" : "rounded-3xl border border-line bg-white/70 p-6"}>
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <div className={i === 0 ? "text-sm font-medium tracking-wide text-sun" : "text-xs text-ink/40"}>{i === 0 ? "Top pick" : `#${i + 1}`}</div>
+                    <div className={i === 0 ? "text-sm font-semibold uppercase tracking-[0.18em] text-pine" : "text-xs text-ink/40"}>{i === 0 ? "Top pick" : `#${i + 1}`}</div>
                     <h3 className={i === 0 ? "mt-2 font-serif text-5xl font-semibold" : "mt-1 font-serif text-2xl font-semibold"}>{r.name}</h3>
                   </div>
                   <a href={r.url} target="_blank" rel="noreferrer"
-                    className={i === 0 ? "shrink-0 rounded-full bg-sun px-7 py-3 font-semibold text-ink hover:brightness-105" : "shrink-0 rounded-full border border-line px-5 py-2 text-sm font-medium text-ink/70 hover:border-pine hover:text-pine"}>
+                    className={i === 0 ? "shrink-0 rounded-full bg-pine px-7 py-3 font-semibold text-white hover:bg-moss" : "shrink-0 rounded-full border border-line px-5 py-2 text-sm font-medium text-ink/70 hover:border-pine hover:text-pine"}>
                     Visit
                   </a>
                 </div>
-                <p className={i === 0 ? "mt-5 max-w-xl text-lg leading-relaxed text-white/85" : "mt-2 text-ink/70"}>{r.why}</p>
-                {i === 0 && <p className="mt-3 text-sm text-white/60">Fits: {r.fits}</p>}
+                <p className={i === 0 ? "mt-5 max-w-xl text-lg leading-relaxed text-ink/75" : "mt-2 text-ink/70"}>{r.why}</p>
+                {i === 0 && <p className="mt-3 text-sm text-ink/55">Fits: {r.fits}</p>}
                 {i === 0 && (<div className="mt-7 flex flex-wrap gap-x-6 gap-y-2 text-sm">
                   {["Endorsement", "Adoption rate", "Resources & method", "Learner scale"].map((label, j) => (
                     <div key={label}>
-                      <span className="text-white/50">{label} </span>
-                      <span className="font-medium text-sun">{signalLabel(r.signals[j])}</span>
+                      <span className="text-ink/50">{label} </span>
+                      <span className="font-semibold text-pine">{signalLabel(r.signals[j])}</span>
                     </div>
                   ))}
                 </div>)}
-                <details className="mt-5 text-sm opacity-80">
+                {r.paid && (
+                  <div className="mt-6 flex items-center gap-3 rounded-2xl border border-orange-300 bg-orange-100 px-5 py-4 text-orange-950 shadow-sm" role="note">
+                    <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-600 font-bold text-white">!</span>
+                    <p className="font-semibold">Bonus reminder before trial ends</p>
+                  </div>
+                )}
+                {r.paid && (<details className="mt-5 text-sm opacity-80">
                   <summary className="cursor-pointer font-medium underline-offset-4 hover:underline">View details</summary>
-                  <p className="mt-2">Bonus: if it has a free trial, we can email you a reminder before it ends.</p>
                   <label className="mt-2 block">
                     Reminder email
                     <input value={email} onChange={(e) => setEmail(e.target.value)} type="email"
@@ -323,7 +335,7 @@ export default function Home() {
                       className="mt-1 block w-full max-w-sm rounded-full border border-line bg-white px-5 py-2.5 outline-none focus:border-pine" />
                   </label>
                   <p className="mt-1 text-xs text-ink/50">Used only for this reminder.</p>
-                </details>
+                </details>)}
               </article>
             ))}
             {visible < ranked.length && (
