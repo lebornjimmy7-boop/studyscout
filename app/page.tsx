@@ -1,10 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { TOOLS, type Tool } from "./lib/tools";
 
 const SEARCH_ENDPOINT =
   "https://prestigious-bass-736.ap-southeast-2.convex.site/searchTrials";
+// TrialCover's Convex deployment: reuse its real reminders:createReminder
+// mutation (daily cron emails before renewal) via the public HTTP API.
+const REMINDER_ENDPOINT =
+  "https://prestigious-bass-736.ap-southeast-2.convex.cloud/api/mutation";
 
 type Purpose = "learn" | "exam" | "advanced";
 type SortKey = "endorsement" | "adoption" | "resource" | "scale" | "free";
@@ -23,7 +27,7 @@ const SORT_OPTIONS: { id: SortKey; label: string }[] = [
   { id: "free", label: "Free first" },
 ];
 
-const TOPICS = ["Calculus", "Exam revision", "Video editing", "Coding", "Writing", "Design"];
+const TOPICS = ["Math", "Science", "Coding", "Language", "Design", "Video", "Music", "Business"];
 
 type WebPick = {
   name: string; url: string; whyEn: string; relevance: number;
@@ -32,9 +36,9 @@ type WebPick = {
 
 type Result = {
   name: string; why: string; fits: string; url: string;
-  signals: [number, number, number, number];
+  signals: [number, number, number, number] | null;
   trialDays: number | null; freeTier: boolean; studentPlan?: string;
-  relevance: number; source: "library" | "web"; paid: boolean;
+  relevance: number; source: "library" | "web"; kind: "course" | "tool";
 };
 
 function weightsFor(purpose: Purpose, custom: SortKey[]): Record<SortKey, number> {
@@ -51,6 +55,9 @@ function weightsFor(purpose: Purpose, custom: SortKey[]): Record<SortKey, number
 
 function composite(r: Result, w: Record<SortKey, number>): number {
   const freeScore = r.freeTier ? 100 : r.trialDays && r.trialDays > 0 ? 70 : 20;
+  // Live web picks carry no invented ratings: they rank on how
+  // relevant the live search judged them to this topic.
+  if (!r.signals) return r.relevance * 0.82 + w.free * freeScore;
   const base =
     w.endorsement * r.signals[0] + w.adoption * r.signals[1] +
     w.resource * r.signals[2] + w.scale * r.signals[3] + w.free * freeScore;
@@ -63,6 +70,10 @@ function localRelevance(tool: Tool, query: string): number {
   let score = 0;
   const hay = `${tool.name} ${tool.categories.join(" ")} ${tool.tags.join(" ")} ${tool.useCaseEn}`.toLowerCase();
   for (const word of words) if (hay.includes(word)) score += 18;
+  if (q === "science" && ["Khan Academy", "Brilliant", "Coursera"].includes(tool.name)) score += 55;
+  if (q === "language" && ["Duolingo", "DeepL Write", "LanguageTool"].includes(tool.name)) score += 55;
+  if (q === "music" && tool.categories.includes("video-editing")) score += 0;
+  if (q === "business" && ["Coursera", "LinkedIn Learning"].includes(tool.name)) score += 55;
   if (q.includes("calculus") || q.includes("math")) {
     if (["Khan Academy", "Brilliant", "Coursera"].includes(tool.name)) score += 55;
   }
@@ -93,13 +104,155 @@ function inferPurpose(query: string): Purpose {
   return "learn";
 }
 
-function hasPaidPlan(price?: string): boolean {
-  if (!price || /^\s*(免费|free\b)/i.test(price)) return false;
-  return /(?:[$€£]\s*[1-9]|\b[1-9][\d,.]*\s*(?:USD|EUR|GBP)\b)/i.test(price);
-}
-
 function signalLabel(v: number): string {
   return v >= 88 ? "Very strong" : v >= 75 ? "Strong" : v >= 60 ? "Solid" : "Emerging";
+}
+
+function fitsForTool(tool: Tool): string {
+  const c = tool.categories[0];
+  if (c === "video-editing") return "Students editing course videos, vlogs or presentations";
+  if (c === "writing") return "Students drafting essays, reports and applications";
+  if (c === "design") return "Students making slides, posters and visuals";
+  if (c === "development") return "Students learning to code and ship projects";
+  if (tool.name === "Quizlet" || tool.name === "Anki") return "Students memorising for exams with flashcards";
+  if (tool.name === "Duolingo") return "Students building a daily language habit";
+  if (tool.name === "Brilliant") return "Students who learn maths and science by doing";
+  if (tool.name === "LinkedIn Learning") return "Students adding job-ready skills alongside their degree";
+  return "Students building foundations or revising a subject";
+}
+
+function fitsForWeb(query: string): string {
+  const q = query.toLowerCase();
+  if (/(exam|revision|revise|test|quiz|flashcard|memor)/.test(q)) return "Students revising this topic under time pressure";
+  if (/(video|film|edit)/.test(q)) return "Students learning to make and edit video";
+  if (/(cod|program|python|javascript)/.test(q)) return "Students learning to code this, hands-on";
+  if (/(writ|essay|english)/.test(q)) return "Students writing about this topic";
+  if (/(design|slide|poster)/.test(q)) return "Students designing visuals for this";
+  return `Students who want a focused way into ${query}`;
+}
+
+function hasStudentPlan(plan?: string): boolean {
+  return !!plan && /^(yes|partial)\b/i.test(plan.trim());
+}
+
+function addDaysISO(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function ReminderForm({ result }: { result: Result }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [email, setEmail] = useState("");
+  const [startDate, setStartDate] = useState(today);
+  const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const trialDays = result.trialDays ?? 0;
+  const renewalDate = startDate ? addDaysISO(startDate, trialDays) : "";
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setState("saving");
+    try {
+      const res = await fetch(REMINDER_ENDPOINT, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: "reminders:createReminder", format: "json",
+          args: {
+            email: email.trim().toLowerCase(), toolName: result.name,
+            trialStartDate: startDate, renewalDate, signupUrl: result.url,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data?.status !== "success") throw new Error("save failed");
+      setState("saved");
+    } catch {
+      setState("error");
+    }
+  }
+
+  if (state === "saved") {
+    return <p role="status" className="mt-3 font-medium text-pine">
+      Reminder saved — we will email you before {result.name} renews on {renewalDate}.
+    </p>;
+  }
+  return (
+    <form onSubmit={submit} className="mt-3 flex flex-wrap items-end gap-3">
+      <label className="block text-sm">
+        Reminder email
+        <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required
+          placeholder="you@example.com"
+          className="mt-1 block w-64 max-w-full rounded-full border border-line bg-white px-5 py-2.5 outline-none focus:border-pine" />
+      </label>
+      <label className="block text-sm">
+        Trial start date
+        <input value={startDate} onChange={(e) => setStartDate(e.target.value)} type="date" required min={today}
+          className="mt-1 block rounded-full border border-line bg-white px-5 py-2.5 outline-none focus:border-pine" />
+      </label>
+      <button type="submit" disabled={state === "saving"}
+        className="rounded-full bg-pine px-6 py-2.5 font-medium text-white hover:bg-moss disabled:opacity-50">
+        {state === "saving" ? "Saving..." : "Email me before it renews"}
+      </button>
+      <p className="w-full text-xs text-ink/50">
+        {trialDays}-day trial from {startDate} renews on {renewalDate}. Email used only for this reminder.
+      </p>
+      {state === "error" && (
+        <p role="alert" className="w-full text-sm font-medium text-red-700">
+          Could not save the reminder. Check the email and try again.
+        </p>
+      )}
+    </form>
+  );
+}
+
+
+function ResultCard({ r, top, rank }: { r: Result; top: boolean; rank: number }) {
+  return (
+<article key={r.name} className={top ? "rounded-[2rem] border border-line border-l-8 border-l-pine bg-[#fffdf8] p-8 shadow-lg sm:p-10" : "rounded-3xl border border-line bg-white/70 p-6"}>
+  <div className="flex items-start justify-between gap-4">
+    <div>
+      <div className={top ? "text-sm font-semibold uppercase tracking-[0.18em] text-pine" : "text-xs text-ink/40"}>{top ? "Top pick" : `#${rank}`}</div>
+      <h3 className={top ? "mt-2 font-serif text-5xl font-semibold" : "mt-1 font-serif text-2xl font-semibold"}>{r.name}</h3>
+      <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-moss">{r.kind === "course" ? "Course / learning place" : "Tool to practise with"}</p>
+    </div>
+    <a href={r.url} target="_blank" rel="noreferrer"
+      className={top ? "shrink-0 rounded-full bg-pine px-7 py-3 font-semibold text-white hover:bg-moss" : "shrink-0 rounded-full border border-line px-5 py-2 text-sm font-medium text-ink/70 hover:border-pine hover:text-pine"}>
+      Visit
+    </a>
+  </div>
+  <p className={top ? "mt-5 max-w-xl text-lg leading-relaxed text-ink/75" : "mt-2 text-ink/70"}>{r.why}</p>
+  <p className="mt-3 text-sm text-ink/55">Fits: {r.fits}</p>
+  {top && r.signals && (<div className="mt-7 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+    {["Endorsement", "Adoption rate", "Resources & method", "Learner scale"].map((label, j) => (
+      <div key={label}>
+        <span className="text-ink/50">{label} </span>
+        <span className="font-semibold text-pine">{signalLabel(r.signals![j])}</span>
+      </div>
+    ))}
+  </div>)}
+  {(r.trialDays ?? 0) > 0 && (
+    <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-orange-300 bg-orange-100 px-5 py-4 text-orange-950 shadow-sm" role="note">
+      <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-600 font-bold text-white">!</span>
+      <p className="font-semibold">Bonus reminder before trial ends</p>
+      {hasStudentPlan(r.studentPlan) && (
+        <span className="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold text-pine">Student plan available</span>
+      )}
+    </div>
+  )}
+  {(r.trialDays ?? 0) <= 0 && hasStudentPlan(r.studentPlan) && (
+    <p className="mt-5"><span className="rounded-full border border-pine/30 bg-cream px-3 py-1 text-xs font-semibold text-pine">Student plan available</span></p>
+  )}
+  {hasStudentPlan(r.studentPlan) && (
+    <p className="mt-2 text-sm text-ink/65">Student plan: {r.studentPlan}</p>
+  )}
+  {(r.trialDays ?? 0) > 0 && (
+    <details className="mt-4 text-sm">
+      <summary className="cursor-pointer font-medium underline-offset-4 hover:underline">Set the reminder</summary>
+      <ReminderForm result={r} />
+    </details>
+  )}
+</article>
+  );
 }
 
 export default function Home() {
@@ -111,7 +264,7 @@ export default function Home() {
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState("");
-  const [email, setEmail] = useState("");
+  const [loadingStage, setLoadingStage] = useState(0);
   const [visible, setVisible] = useState(5);
   const [moreClicks, setMoreClicks] = useState(0);
   const [showAdjustHint, setShowAdjustHint] = useState(false);
@@ -121,10 +274,22 @@ export default function Home() {
   const effectivePurpose = purpose ?? "learn";
   const inferredPurpose = inferPurpose(searched || query);
   const weights = useMemo(() => weightsFor(effectivePurpose, custom), [effectivePurpose, custom]);
+  useEffect(() => {
+    if (!loading) { setLoadingStage(0); return; }
+    const id = setInterval(() => setLoadingStage((v) => Math.min(v + 1, 2)), 3500);
+    return () => clearInterval(id);
+  }, [loading]);
+
   const ranked = useMemo(
     () => [...results].sort((a, b) => composite(b, weights) - composite(a, weights)),
     [results, weights],
   );
+  const toolFirst = /(edit|tool|app|software|editor)/i.test(searched);
+  const groups = (toolFirst
+    ? [{ kind: "tool" as const, title: "Tools to practise with" }, { kind: "course" as const, title: "Courses & learning places" }]
+    : [{ kind: "course" as const, title: "Courses & learning places" }, { kind: "tool" as const, title: "Tools to practise with" }]
+  ).map((g) => ({ ...g, items: ranked.filter((r) => r.kind === g.kind) })).filter((g) => g.items.length > 0);
+  const remaining = groups.reduce((n, g) => n + Math.max(0, g.items.length - visible), 0);
 
   async function search(q: string) {
     const text = q.trim();
@@ -137,11 +302,11 @@ export default function Home() {
     setSearched(text);
     setStep(3);
     const local: Result[] = TOOLS.map((t) => ({
-      name: t.name, why: t.useCaseEn, fits: t.fits, url: t.signupUrl,
+      name: t.name, why: t.useCaseEn, fits: fitsForTool(t), url: t.signupUrl,
       signals: t.signals, trialDays: t.trialDays > 0 ? t.trialDays : null,
       freeTier: t.trialDays === 0, studentPlan: t.studentPlanEn,
       relevance: localRelevance(t, text), source: "library" as const,
-      paid: t.trialDays > 0 || hasPaidPlan(t.priceAfterUSD),
+      kind: t.categories.includes("learning") ? "course" as const : "tool" as const,
     })).filter((r) => r.relevance >= 30);
     setResults(local);
     try {
@@ -161,10 +326,10 @@ export default function Home() {
         for (const p of (data.webPicks ?? []) as WebPick[]) {
           if (names.has(p.name.toLowerCase()) || p.relevance < 70) continue;
           merged.push({
-            name: p.name, why: p.whyEn, fits: "Learners exploring this topic",
-            url: p.url, signals: [65, 65, 75, 65], trialDays: p.trialDays,
+            name: p.name, why: p.whyEn, fits: fitsForWeb(text),
+            url: p.url, signals: null, trialDays: p.trialDays,
             freeTier: !!p.freeTier, relevance: p.relevance, source: "web",
-            paid: (p.trialDays ?? 0) > 0 || hasPaidPlan(p.priceAfter),
+            kind: /(course|class|lesson|tutorial|learn|academy|school|training)/i.test(`${p.name} ${p.whyEn}`) ? "course" as const : "tool" as const,
           });
         }
         setResults(merged);
@@ -223,11 +388,29 @@ export default function Home() {
             <span className="font-serif text-lg font-semibold text-pine">Composite ranking</span>
             <button aria-label="Adjust ranking weights" title="Adjust ranking weights"
               onClick={() => setGearOpen((v) => !v)}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-white text-xl hover:border-pine">
-              ⚙
+              className="flex items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-sm font-medium hover:border-pine">
+              <span aria-hidden="true">⚙</span> Customise
             </button>
           </div>
-          {loading && <p className="mt-2 text-ink/70">Scouting live sources...</p>}
+          {loading && (
+            <div className="mt-4" role="status" aria-live="polite">
+              <p className="text-ink/70">
+                {["Checking the curated library...", "Scouting live sources for this topic...", "Ranking what we found for you..."][loadingStage]}
+              </p>
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line">
+                <div className="h-full rounded-full bg-pine transition-all duration-1000" style={{ width: `${35 + loadingStage * 30}%` }} />
+              </div>
+              <div className="mt-6 grid gap-4" aria-hidden="true">
+                {[0, 1].map((n) => (
+                  <div key={n} className="animate-pulse rounded-3xl border border-line bg-white/70 p-6">
+                    <div className="h-7 w-48 rounded bg-line" />
+                    <div className="mt-4 h-4 w-3/4 rounded bg-line" />
+                    <div className="mt-2 h-4 w-1/2 rounded bg-line" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {!goalHintDismissed && (
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-sun bg-cream p-4">
@@ -298,47 +481,15 @@ export default function Home() {
           )}
 
           <div className="mt-12 grid gap-4">
-            {ranked.slice(0, visible).map((r, i) => (
-              <article key={r.name} className={i === 0 ? "rounded-[2rem] border border-line border-l-8 border-l-pine bg-[#fffdf8] p-8 shadow-lg sm:p-10" : "rounded-3xl border border-line bg-white/70 p-6"}>
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <div className={i === 0 ? "text-sm font-semibold uppercase tracking-[0.18em] text-pine" : "text-xs text-ink/40"}>{i === 0 ? "Top pick" : `#${i + 1}`}</div>
-                    <h3 className={i === 0 ? "mt-2 font-serif text-5xl font-semibold" : "mt-1 font-serif text-2xl font-semibold"}>{r.name}</h3>
-                  </div>
-                  <a href={r.url} target="_blank" rel="noreferrer"
-                    className={i === 0 ? "shrink-0 rounded-full bg-pine px-7 py-3 font-semibold text-white hover:bg-moss" : "shrink-0 rounded-full border border-line px-5 py-2 text-sm font-medium text-ink/70 hover:border-pine hover:text-pine"}>
-                    Visit
-                  </a>
-                </div>
-                <p className={i === 0 ? "mt-5 max-w-xl text-lg leading-relaxed text-ink/75" : "mt-2 text-ink/70"}>{r.why}</p>
-                {i === 0 && <p className="mt-3 text-sm text-ink/55">Fits: {r.fits}</p>}
-                {i === 0 && (<div className="mt-7 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                  {["Endorsement", "Adoption rate", "Resources & method", "Learner scale"].map((label, j) => (
-                    <div key={label}>
-                      <span className="text-ink/50">{label} </span>
-                      <span className="font-semibold text-pine">{signalLabel(r.signals[j])}</span>
-                    </div>
-                  ))}
-                </div>)}
-                {r.paid && (
-                  <div className="mt-6 flex items-center gap-3 rounded-2xl border border-orange-300 bg-orange-100 px-5 py-4 text-orange-950 shadow-sm" role="note">
-                    <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-600 font-bold text-white">!</span>
-                    <p className="font-semibold">Bonus reminder before trial ends</p>
-                  </div>
-                )}
-                {r.paid && (<details className="mt-5 text-sm opacity-80">
-                  <summary className="cursor-pointer font-medium underline-offset-4 hover:underline">View details</summary>
-                  <label className="mt-2 block">
-                    Reminder email
-                    <input value={email} onChange={(e) => setEmail(e.target.value)} type="email"
-                      placeholder="you@example.com"
-                      className="mt-1 block w-full max-w-sm rounded-full border border-line bg-white px-5 py-2.5 outline-none focus:border-pine" />
-                  </label>
-                  <p className="mt-1 text-xs text-ink/50">Used only for this reminder.</p>
-                </details>)}
-              </article>
+            {groups.map((g, gi) => (
+              <section key={g.kind} className="grid gap-4">
+                <h3 className="mt-4 font-serif text-2xl font-semibold text-pine">{g.title}</h3>
+                {g.items.slice(0, visible).map((r, i) => (
+                  <ResultCard key={r.name} r={r} top={gi === 0 && i === 0} rank={i + 1} />
+                ))}
+              </section>
             ))}
-            {visible < ranked.length && (
+            {remaining > 0 && (
               <button
                 onClick={() => {
                   const clicks = moreClicks + 1;
@@ -347,8 +498,11 @@ export default function Home() {
                   if (clicks >= 2) { setShowAdjustHint(true); setGearOpen(true); }
                 }}
                 className="mx-auto rounded-full border border-pine bg-white px-8 py-3 font-medium text-pine hover:bg-cream">
-                More
+                More ({remaining} more)
               </button>
+            )}
+            {!loading && ranked.length > 0 && remaining === 0 && (
+              <p className="text-center text-sm text-ink/55">That is all {ranked.length} places we found.</p>
             )}
             {!loading && ranked.length === 0 && (
               <p className="rounded-2xl border border-line bg-white/60 p-6">
@@ -364,7 +518,8 @@ export default function Home() {
         <ul className="mt-3 list-disc space-y-2 pl-5 text-ink/80">
           <li>StudyScout is not a crawler that copies websites. It discovers and filters public study tools and links you to their official pages.</li>
           <li>We never ask for your account passwords for other services.</li>
-          <li>Your search topic is used to rank results. If you leave an email for a reminder, it is used only for that reminder.</li>
+          <li>Your search topic is sent to our search and AI providers (the TrialCover live-discovery endpoint and ASI:One) to find and rank live results. Do not type passwords or private details into the search box.</li>
+          <li>If you leave an email for a reminder, it is stored in our reminder backend and used only to email you before that trial renews.</li>
           <li>Trial terms can change. Always confirm on the official page before paying.</li>
         </ul>
       </details>
