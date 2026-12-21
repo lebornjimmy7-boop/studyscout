@@ -110,8 +110,11 @@ export default function Home() {
   const [visible, setVisible] = useState(5);
   const [moreClicks, setMoreClicks] = useState(0);
   const [showAdjustHint, setShowAdjustHint] = useState(false);
+  const [goalHintDismissed, setGoalHintDismissed] = useState(false);
 
-  const effectivePurpose = purpose ?? inferPurpose(searched || query);
+  // No goal chosen yet: public composite ranking (default weights).
+  const effectivePurpose = purpose ?? "learn";
+  const inferredPurpose = inferPurpose(searched || query);
   const weights = useMemo(() => weightsFor(effectivePurpose, custom), [effectivePurpose, custom]);
   const ranked = useMemo(
     () => [...results].sort((a, b) => composite(b, weights) - composite(a, weights)),
@@ -125,6 +128,7 @@ export default function Home() {
     setVisible(5);
     setMoreClicks(0);
     setShowAdjustHint(false);
+    setGoalHintDismissed(false);
     setSearched(text);
     setStep(3);
     const local: Result[] = TOOLS.map((t) => ({
@@ -202,7 +206,7 @@ export default function Home() {
               </button>
             ))}
           </div>
-          <p className="mt-6 text-sm text-ink/50">Just search — we infer your goal. Adjust it later only if you want.</p>
+          <p className="mt-6 text-sm text-ink/50">Just search first — then tell us your goal and the ranking will fit you.</p>
         </section>
       )}
 
@@ -222,6 +226,40 @@ export default function Home() {
           </div>
           {loading && <p className="mt-2 text-ink/70">Scouting live sources...</p>}
 
+          {!goalHintDismissed && (
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-sun bg-cream p-4">
+              <p className="text-sm font-medium">
+                {purpose
+                  ? <>Ranking adjusted for your goal: <span className="text-pine">{PURPOSES.find((x) => x.id === purpose)?.label}</span>. You can switch any time.</>
+                  : "Tell us your goal so ranking fits you:"}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {([
+                  { id: "learn", label: "Learn" },
+                  { id: "exam", label: "Exam sprint" },
+                  { id: "advanced", label: "Go deeper" },
+                ] as { id: Purpose; label: string }[]).map((p) => (
+                  <button key={p.id} onClick={() => setPurpose(p.id)} aria-pressed={purpose === p.id}
+                    className={purpose === p.id
+                      ? "rounded-full bg-pine px-4 py-1.5 text-sm font-medium text-white"
+                      : "rounded-full border border-line bg-white px-4 py-1.5 text-sm hover:border-pine"}>
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              {!purpose && (
+                <span className="text-xs text-ink/60">
+                  Not chosen yet — showing the public composite ranking.
+                </span>
+              )}
+              <button aria-label="Dismiss goal reminder" title="Dismiss"
+                onClick={() => setGoalHintDismissed(true)}
+                className="ml-auto flex h-8 w-8 items-center justify-center rounded-full text-ink/60 hover:bg-white hover:text-ink">
+                ✕
+              </button>
+            </div>
+          )}
+
           {gearOpen && (<div className="mt-4 rounded-2xl border border-line bg-white/60 p-5">
             <div className="font-serif text-lg font-semibold">Customise your ranking</div>
             <p className="mt-1 text-sm text-ink/70">
@@ -239,10 +277,10 @@ export default function Home() {
               ))}
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-ink/60">Goal (optional, inferred as {PURPOSES.find((x) => x.id === effectivePurpose)?.label}):</span>
+              <span className="text-ink/60">Goal{purpose ? ` (yours: ${PURPOSES.find((x) => x.id === purpose)?.label})` : ` (not chosen — public ranking; suggested: ${PURPOSES.find((x) => x.id === inferredPurpose)?.label})`}:</span>
               {PURPOSES.map((p) => (
                 <label key={p.id} className="flex cursor-pointer items-center gap-1.5">
-                  <input type="radio" name="purpose" checked={effectivePurpose === p.id}
+                  <input type="radio" name="purpose" checked={purpose === p.id}
                     onChange={() => setPurpose(p.id)} className="accent-pine" />
                   {p.label}
                 </label>
