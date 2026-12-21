@@ -170,50 +170,46 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl px-5 pb-20">
+    <main className="mx-auto max-w-3xl px-5 pb-24">
       <header className="flex items-center justify-between py-6">
         <div className="font-serif text-2xl font-semibold text-pine">StudyScout</div>
-        <nav className="flex gap-5 text-sm text-ink/70">
-          <a href="#how" className="hover:text-pine">How it works</a>
-          <a href="#privacy" className="hover:text-pine">Privacy</a>
-        </nav>
+        <a href="#privacy" className="text-sm text-ink/40 hover:text-pine">Privacy</a>
       </header>
 
       {step === 1 && (
-        <section className="py-14 text-center">
-          <h1 className="mx-auto max-w-2xl font-serif text-5xl leading-tight font-semibold">
+        <section className="pt-28 pb-20 text-center">
+          <h1 className="mx-auto max-w-2xl font-serif text-6xl sm:text-7xl leading-[1.05] tracking-tight font-semibold">
             What do you want to learn?
           </h1>
-          <p className="mx-auto mt-5 max-w-xl text-lg text-ink/70">
+          <p className="mx-auto mt-6 max-w-xl text-xl text-ink/60">
             A discovery layer that finds the best places to learn anything.
           </p>
           <form
-            className="mx-auto mt-10 flex max-w-2xl gap-2"
+            className="mx-auto mt-14 flex max-w-2xl gap-3"
             onSubmit={(e) => { e.preventDefault(); search(query); }}
           >
             <input
               value={query} onChange={(e) => setQuery(e.target.value)}
               placeholder="calculus, video editing, exam revision..."
-              className="flex-1 rounded-full border border-line bg-white px-6 py-4 text-lg outline-none focus:border-pine"
+              className="flex-1 rounded-full border border-line bg-white px-7 py-5 text-xl shadow-sm outline-none focus:border-pine"
             />
-            <button className="rounded-full bg-pine px-7 text-white hover:bg-moss">Scout</button>
+            <button className="rounded-full bg-pine px-9 text-lg font-medium text-white hover:bg-moss">Scout</button>
           </form>
-          <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <div className="mt-8 flex flex-wrap justify-center gap-x-5 gap-y-2">
             {TOPICS.map((t) => (
               <button key={t} onClick={() => { setQuery(t); search(t); }}
-                className="rounded-full border border-line bg-white/70 px-4 py-1.5 text-sm hover:border-pine">
+                className="text-sm text-ink/45 underline-offset-4 hover:text-pine hover:underline">
                 {t}
               </button>
             ))}
           </div>
-          <p className="mt-6 text-sm text-ink/50">Just search first — then tell us your goal and the ranking will fit you.</p>
         </section>
       )}
 
       {step === 3 && (
-        <section className="py-10">
+        <section className="pt-14 pb-10">
           <button onClick={() => setStep(1)} className="text-sm text-moss">← New search</button>
-          <h2 className="mt-3 font-serif text-4xl font-semibold">
+          <h2 className="mt-4 font-serif text-5xl leading-tight font-semibold">
             Places to learn {searched.toLowerCase()}
           </h2>
           <div className="mt-4 flex items-center justify-between">
@@ -294,31 +290,31 @@ export default function Home() {
             </div>
           )}
 
-          <div className="mt-8 grid gap-5">
+          <div className="mt-12 grid gap-4">
             {ranked.slice(0, visible).map((r, i) => (
-              <article key={r.name} className="rounded-3xl border border-line bg-white/80 p-6 shadow-sm">
+              <article key={r.name} className={i === 0 ? "rounded-[2rem] bg-pine p-8 text-white shadow-lg sm:p-10" : "rounded-3xl border border-line bg-white/70 p-6"}>
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <div className="text-sm text-moss">#{i + 1} · {r.source === "web" ? "Live discovery" : "StudyScout library"}</div>
-                    <h3 className="font-serif text-3xl font-semibold">{r.name}</h3>
+                    <div className={i === 0 ? "text-sm font-medium tracking-wide text-sun" : "text-xs text-ink/40"}>{i === 0 ? "Top pick" : `#${i + 1}`}</div>
+                    <h3 className={i === 0 ? "mt-2 font-serif text-5xl font-semibold" : "mt-1 font-serif text-2xl font-semibold"}>{r.name}</h3>
                   </div>
                   <a href={r.url} target="_blank" rel="noreferrer"
-                    className="shrink-0 rounded-full bg-sun px-5 py-2.5 font-medium text-ink hover:brightness-105">
+                    className={i === 0 ? "shrink-0 rounded-full bg-sun px-7 py-3 font-semibold text-ink hover:brightness-105" : "shrink-0 rounded-full border border-line px-5 py-2 text-sm font-medium text-ink/70 hover:border-pine hover:text-pine"}>
                     Visit
                   </a>
                 </div>
-                <p className="mt-3 text-ink/80"><span className="font-medium">How it helps you learn:</span> {r.why}</p>
-                <p className="mt-1 text-sm text-ink/60">Fits: {r.fits}</p>
-                <div className="mt-4 grid gap-2 text-sm sm:grid-cols-4">
+                <p className={i === 0 ? "mt-5 max-w-xl text-lg leading-relaxed text-white/85" : "mt-2 text-ink/70"}>{r.why}</p>
+                {i === 0 && <p className="mt-3 text-sm text-white/60">Fits: {r.fits}</p>}
+                {i === 0 && (<div className="mt-7 flex flex-wrap gap-x-6 gap-y-2 text-sm">
                   {["Endorsement", "Adoption rate", "Resources & method", "Learner scale"].map((label, j) => (
-                    <div key={label} className="rounded-xl bg-cream px-3 py-2">
-                      <div className="text-ink/60">{label}</div>
-                      <div className="font-medium text-pine">{signalLabel(r.signals[j])}</div>
+                    <div key={label}>
+                      <span className="text-white/50">{label} </span>
+                      <span className="font-medium text-sun">{signalLabel(r.signals[j])}</span>
                     </div>
                   ))}
-                </div>
-                <details className="mt-4 border-t border-dashed border-line pt-3 text-sm text-ink/70">
-                  <summary className="cursor-pointer font-medium text-pine">View details</summary>
+                </div>)}
+                <details className="mt-5 text-sm opacity-80">
+                  <summary className="cursor-pointer font-medium underline-offset-4 hover:underline">View details</summary>
                   <p className="mt-2">Bonus: if it has a free trial, we can email you a reminder before it ends.</p>
                   <label className="mt-2 block">
                     Reminder email
@@ -351,15 +347,15 @@ export default function Home() {
         </section>
       )}
 
-      <section id="privacy" className="mt-20 rounded-3xl border border-line bg-cream/70 p-7">
-        <h2 className="font-serif text-2xl font-semibold">Privacy & safety</h2>
+      <details id="privacy" className="mt-24 text-sm text-ink/50">
+        <summary className="cursor-pointer">Privacy & safety</summary>
         <ul className="mt-3 list-disc space-y-2 pl-5 text-ink/80">
           <li>StudyScout is not a crawler that copies websites. It discovers and filters public study tools and links you to their official pages.</li>
           <li>We never ask for your account passwords for other services.</li>
           <li>Your search topic is used to rank results. If you leave an email for a reminder, it is used only for that reminder.</li>
           <li>Trial terms can change. Always confirm on the official page before paying.</li>
         </ul>
-      </section>
+      </details>
 
       <footer className="mt-12 text-center text-sm text-ink/50">
         StudyScout — discover and filter the right place to learn.
