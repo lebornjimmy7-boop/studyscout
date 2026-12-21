@@ -29,6 +29,20 @@ const SORT_OPTIONS: { id: SortKey; label: string }[] = [
 
 const TOPICS = ["Math", "Science", "Coding", "Language", "Design", "Video", "Music", "Business"];
 
+// Broad words get a nudge: a more specific topic finds sharper places.
+const BROAD_TOPICS: Record<string, string[]> = {
+  math: ["Calculus", "Algebra", "Statistics", "Geometry"],
+  mathematics: ["Calculus", "Algebra", "Statistics", "Geometry"],
+  science: ["Physics", "Chemistry", "Biology", "Astronomy"],
+  coding: ["Python", "JavaScript", "Web development", "Data structures"],
+  programming: ["Python", "JavaScript", "Web development", "Data structures"],
+  language: ["English speaking", "Spanish", "Japanese", "IELTS writing"],
+  design: ["UI design", "Graphic design", "Presentation design", "3D design"],
+  video: ["Video editing", "Motion graphics", "YouTube filmmaking", "Animation"],
+  music: ["Piano chords", "Music theory", "Guitar", "Music production"],
+  business: ["Marketing", "Finance basics", "Entrepreneurship", "Excel for business"],
+};
+
 type WebPick = {
   name: string; url: string; whyEn: string; relevance: number;
   trialDays: number | null; freeTier?: boolean; priceAfter?: string;
@@ -384,6 +398,20 @@ export default function Home() {
           <h2 className="mt-4 font-serif text-5xl leading-tight font-semibold">
             Places to learn {searched.toLowerCase()}
           </h2>
+          {BROAD_TOPICS[searched.trim().toLowerCase()] && (
+            <div className="mt-5 rounded-2xl border border-sun bg-cream p-5">
+              <p className="font-medium">“{searched}” is a broad topic — a more specific search finds sharper places.</p>
+              <p className="mt-1 text-sm text-ink/65">Try one of these, or keep browsing below:</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {BROAD_TOPICS[searched.trim().toLowerCase()].map((b) => (
+                  <button key={b} onClick={() => { setQuery(b); search(b); }}
+                    className="rounded-full border border-pine bg-white px-4 py-2 text-sm font-medium text-pine hover:bg-pine hover:text-white">
+                    {b}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="mt-4 flex items-center justify-between">
             <span className="font-serif text-lg font-semibold text-pine">Composite ranking</span>
             <button aria-label="Adjust ranking weights" title="Adjust ranking weights"
