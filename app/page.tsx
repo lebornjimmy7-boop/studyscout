@@ -69,8 +69,8 @@ function weightsFor(purpose: Purpose, custom: SortKey[]): Record<SortKey, number
 
 function composite(r: Result, w: Record<SortKey, number>): number {
   const freeScore = r.freeTier ? 100 : r.trialDays && r.trialDays > 0 ? 70 : 20;
-  // Live web picks carry no invented ratings: they rank on how
-  // relevant the live search judged them to this topic.
+  // Found-for-you picks carry no invented ratings: they rank on how
+  // relevant the search judged them to this topic.
   if (!r.signals) return r.relevance * 0.82 + w.free * freeScore;
   const base =
     w.endorsement * r.signals[0] + w.adoption * r.signals[1] +
@@ -227,7 +227,7 @@ function ResultCard({ r, top, rank }: { r: Result; top: boolean; rank: number })
     <div>
       <div className={top ? "text-sm font-semibold uppercase tracking-[0.18em] text-pine" : "text-xs text-ink/40"}>{top ? "Top pick" : `#${rank}`}</div>
       <h3 className={top ? "mt-2 font-serif text-5xl font-semibold" : "mt-1 font-serif text-2xl font-semibold"}>{r.name}</h3>
-      <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-moss">{r.kind === "course" ? "Course / learning place" : "Tool to practise with"}</p>
+      <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-moss">{r.kind === "course" ? "Course / learning place" : "Tool to practise with"}{r.source === "web" && <span className="ml-2 rounded-full bg-cream px-2 py-0.5 text-pine">Found for you</span>}</p>
     </div>
     <a href={r.url} target="_blank" rel="noreferrer"
       className={top ? "shrink-0 rounded-full bg-pine px-7 py-3 font-semibold text-white hover:bg-moss" : "shrink-0 rounded-full border border-line px-5 py-2 text-sm font-medium text-ink/70 hover:border-pine hover:text-pine"}>
@@ -245,25 +245,22 @@ function ResultCard({ r, top, rank }: { r: Result; top: boolean; rank: number })
     ))}
   </div>)}
   {(r.trialDays ?? 0) > 0 && (
-    <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-orange-300 bg-orange-100 px-5 py-4 text-orange-950 shadow-sm" role="note">
-      <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-600 font-bold text-white">!</span>
-      <p className="font-semibold">Bonus reminder before trial ends</p>
-      {hasStudentPlan(r.studentPlan) && (
-        <span className="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold text-pine">Student plan available</span>
-      )}
-    </div>
+    <details className="mt-6 rounded-2xl border border-orange-300 bg-orange-100 px-5 py-4 text-orange-950 shadow-sm">
+      <summary className="flex cursor-pointer flex-wrap items-center gap-3">
+        <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-600 font-bold text-white">!</span>
+        <span className="font-semibold">Bonus: email reminder before trial ends — tap to set your email reminder</span>
+        {hasStudentPlan(r.studentPlan) && (
+          <span className="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold text-pine">Student plan available</span>
+        )}
+      </summary>
+      <ReminderForm result={r} />
+    </details>
   )}
   {(r.trialDays ?? 0) <= 0 && hasStudentPlan(r.studentPlan) && (
     <p className="mt-5"><span className="rounded-full border border-pine/30 bg-cream px-3 py-1 text-xs font-semibold text-pine">Student plan available</span></p>
   )}
   {hasStudentPlan(r.studentPlan) && (
     <p className="mt-2 text-sm text-ink/65">Student plan: {r.studentPlan}</p>
-  )}
-  {(r.trialDays ?? 0) > 0 && (
-    <details className="mt-4 text-sm">
-      <summary className="cursor-pointer font-medium underline-offset-4 hover:underline">Set the reminder</summary>
-      <ReminderForm result={r} />
-    </details>
   )}
 </article>
   );
@@ -283,6 +280,7 @@ export default function Home() {
   const [moreClicks, setMoreClicks] = useState(0);
   const [showAdjustHint, setShowAdjustHint] = useState(false);
   const [goalHintDismissed, setGoalHintDismissed] = useState(false);
+  const [pendingBroad, setPendingBroad] = useState<string | null>(null);
 
   // No goal chosen yet: public composite ranking (default weights).
   const effectivePurpose = purpose ?? "learn";
@@ -308,6 +306,16 @@ export default function Home() {
   async function search(q: string) {
     const text = q.trim();
     if (!text) return;
+    // Broad word: choose a branch first, then show results.
+    if (BROAD_TOPICS[text.toLowerCase()]) {
+      setPendingBroad(text);
+      setSearched(text);
+      setResults([]);
+      setLoading(false);
+      setStep(3);
+      return;
+    }
+    setPendingBroad(null);
     setLoading(true);
     setVisible(5);
     setMoreClicks(0);
@@ -349,7 +357,7 @@ export default function Home() {
         setResults(merged);
       }
     } catch {
-      // Library results already shown; live discovery is a bonus layer.
+      // Library results already shown; found-for-you results are a bonus layer.
     } finally {
       setLoading(false);
     }
@@ -376,7 +384,7 @@ export default function Home() {
           >
             <input
               value={query} onChange={(e) => setQuery(e.target.value)}
-              placeholder="calculus, video editing, exam revision..."
+              placeholder="Type what you want to learn..."
               className="flex-1 rounded-full border border-line bg-white px-7 py-5 text-xl shadow-sm outline-none focus:border-pine"
             />
             <button className="rounded-full bg-pine px-9 text-lg font-medium text-white hover:bg-moss">Scout</button>
@@ -396,22 +404,27 @@ export default function Home() {
         <section className="pt-14 pb-10">
           <button onClick={() => setStep(1)} className="text-sm text-moss">← New search</button>
           <h2 className="mt-4 font-serif text-5xl leading-tight font-semibold">
-            Places to learn {searched.toLowerCase()}
+            {pendingBroad
+              ? `What kind of ${searched.toLowerCase()}?`
+              : toolFirst
+                ? `Places and tools for ${searched.toLowerCase()}`
+                : `Places to learn ${searched.toLowerCase()}`}
           </h2>
-          {BROAD_TOPICS[searched.trim().toLowerCase()] && (
-            <div className="mt-5 rounded-2xl border border-sun bg-cream p-5">
-              <p className="font-medium">“{searched}” is a broad topic — a more specific search finds sharper places.</p>
-              <p className="mt-1 text-sm text-ink/65">Try one of these, or keep browsing below:</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {BROAD_TOPICS[searched.trim().toLowerCase()].map((b) => (
+          {pendingBroad && (
+            <div className="mt-5 rounded-2xl border border-sun bg-cream p-6">
+              <p className="font-medium">“{pendingBroad}” is a broad topic — pick a branch first, and we will find sharper places for it.</p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {BROAD_TOPICS[pendingBroad.trim().toLowerCase()].map((b) => (
                   <button key={b} onClick={() => { setQuery(b); search(b); }}
-                    className="rounded-full border border-pine bg-white px-4 py-2 text-sm font-medium text-pine hover:bg-pine hover:text-white">
+                    className="rounded-2xl border border-pine bg-white px-5 py-4 text-left font-serif text-xl font-semibold text-pine hover:bg-pine hover:text-white">
                     {b}
                   </button>
                 ))}
               </div>
+              <p className="mt-4 text-sm text-ink/65">Or go back and type a more specific topic of your own.</p>
             </div>
           )}
+          {!pendingBroad && (<>
           <div className="mt-4 flex items-center justify-between">
             <span className="font-serif text-lg font-semibold text-pine">Composite ranking</span>
             <button aria-label="Adjust ranking weights" title="Adjust ranking weights"
@@ -423,7 +436,7 @@ export default function Home() {
           {loading && (
             <div className="mt-4" role="status" aria-live="polite">
               <p className="text-ink/70">
-                {["Checking the curated library...", "Scouting live sources for this topic...", "Ranking what we found for you..."][loadingStage]}
+                {["Checking the curated library...", "Scouting sources for you...", "Ranking what we found for you..."][loadingStage]}
               </p>
               <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line">
                 <div className="h-full rounded-full bg-pine transition-all duration-1000" style={{ width: `${35 + loadingStage * 30}%` }} />
@@ -530,14 +543,19 @@ export default function Home() {
               </button>
             )}
             {!loading && ranked.length > 0 && remaining === 0 && (
-              <p className="text-center text-sm text-ink/55">That is all {ranked.length} places we found.</p>
+              <p role="status" className="mx-auto rounded-full border border-line bg-cream px-5 py-2 text-center text-sm font-medium text-pine">
+                {moreClicks > 0
+                  ? `That is all of them — showing all ${ranked.length} places and tools we found.`
+                  : `That is all ${ranked.length} places and tools we found.`}
+              </p>
             )}
             {!loading && ranked.length === 0 && (
               <p className="rounded-2xl border border-line bg-white/60 p-6">
-                Nothing matched yet. Try a broader topic, like “calculus” or “video editing”.
+                Nothing matched yet. Try a more specific topic.
               </p>
             )}
           </div>
+          </>)}
         </section>
       )}
 
@@ -546,7 +564,7 @@ export default function Home() {
         <ul className="mt-3 list-disc space-y-2 pl-5 text-ink/80">
           <li>StudyScout is not a crawler that copies websites. It discovers and filters public study tools and links you to their official pages.</li>
           <li>We never ask for your account passwords for other services.</li>
-          <li>Your search topic is sent to our search and AI providers (the TrialCover live-discovery endpoint and ASI:One) to find and rank live results. Do not type passwords or private details into the search box.</li>
+          <li>Your search topic is sent to our search and AI providers (the TrialCover discovery endpoint and ASI:One) to find and rank results for you. Do not type passwords or private details into the search box.</li>
           <li>If you leave an email for a reminder, it is stored in our reminder backend and used only to email you before that trial renews.</li>
           <li>Trial terms can change. Always confirm on the official page before paying.</li>
         </ul>
